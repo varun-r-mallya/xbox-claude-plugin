@@ -15,7 +15,7 @@ Approve edits with A, interrupt with B, talk to Claude by clicking the right sti
 - **Rumble notifications.** One pulse when Claude is done, two when it's waiting on you.
 - **Remappable.** Plain JSON, or just ask: `/xbox:mapping make X type "ship it"`.
 
-> **Platforms:** Linux today. Windows and macOS support depends on traction. ⭐ the repo or 👍 [the tracking issue](https://github.com/varun-r-mallya/xbox-claude-plugin/issues/1) if you want it.
+> **Platforms:** Linux today. Windows and macOS support depends on traction. Star the repo or upvote [the tracking issue](https://github.com/varun-r-mallya/xbox-claude-plugin/issues/1) if you want it.
 
 ## Install
 
@@ -50,6 +50,29 @@ There are three ways buttons reach Claude Code. The plugin picks the best one av
 | **Plain `claude` anywhere** | The focused window, like a real keyboard | Write access to `/dev/uinput` (`input` group or a udev rule) |
 
 `/xbox:setup` tells you which of these work on your machine.
+
+</details>
+
+## Uninstall
+
+Inside Claude Code:
+
+```
+/xbox:uninstall
+```
+
+This removes everything: the background daemon, the `claude-xbox` launcher, your config, the logs, the plugin and its cached files. Add `--keep-config` to keep `~/.config/claude-xbox`. The same command works from a shell: `xboxctl uninstall`.
+
+<details>
+<summary>Already ran <code>claude plugin uninstall</code>?</summary>
+
+You're mostly fine. The daemon exits on its own once Claude Code clears the plugin's cached files, and `claude-xbox` falls back to plain `claude`. To clean up the rest right away:
+
+```sh
+rm -rf ~/.local/bin/claude-xbox ~/.config/claude-xbox ~/.local/state/claude-xbox \
+       ~/.local/share/claude-xbox ~/.claude/plugins/cache/xbox-claude
+pkill -f 'xbox_claude.py daemon'
+```
 
 </details>
 
@@ -130,6 +153,7 @@ Apply changes with `xboxctl reload`, or use `/xbox:mapping`, which edits the fil
 | In Claude Code | Shell (`bin/xboxctl …`) |
 |---|---|
 | `/xbox:setup`: check the system and install `claude-xbox` | `doctor` |
+| `/xbox:uninstall [--keep-config]`: remove everything | `uninstall` |
 | `/xbox:start`, `/xbox:stop`, `/xbox:status` | `start`, `stop`, `status` |
 | `/xbox:mapping [change]` | `print-config`, `reload` |
 | `/xbox:demo`: scripted demo for screen recordings ([shot list](docs/DEMO.md)) | `rumble`, `pause`, `resume`, `monitor`, `devices` |

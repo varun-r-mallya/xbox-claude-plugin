@@ -7,7 +7,7 @@ ROOT="$(cd "$HERE/.." && pwd)"
 SCRIPT="$ROOT/scripts/xbox_claude.py"
 PY="$(command -v python3 || true)"
 
-if [[ -z "$PY" ]]; then
+if [[ -z "$PY" && "${1:-}" != "uninstall" ]]; then
   [[ "${1:-}" == hook-* ]] && exit 0
   echo "xbox-claude needs python3. Install it with your package manager." >&2
   exit 1
@@ -42,9 +42,13 @@ install_launcher() {  # ~/.local/bin/claude-xbox, survives plugin updates
   cat > "$dest" <<'EOF'
 #!/usr/bin/env bash
 # claude-xbox: run Claude Code with an Xbox controller wired in (installed by /xbox:setup)
-root="$(ls -d "$HOME"/.claude/plugins/cache/*/xbox/*/ 2>/dev/null | sort -V | tail -1)"
-[[ -z "$root" ]] && { echo "claude-xbox: xbox plugin not found; reinstall it in Claude Code" >&2; exit 1; }
-exec "${root}bin/xboxctl" run "$@"
+root="$(ls -d "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/plugins/cache/*/xbox/*/bin/xboxctl 2>/dev/null | sort -V | tail -1)"
+if [[ -z "$root" ]]; then
+  echo "claude-xbox: the xbox plugin isn't installed anymore; starting plain claude." >&2
+  echo "             remove this launcher with: rm $0" >&2
+  exec claude "$@"
+fi
+exec "$root" run "$@"
 EOF
   chmod +x "$dest"
   echo "launcher:    installed $dest"
@@ -54,7 +58,53 @@ EOF
   esac
 }
 
+uninstall() {  # remove everything this plugin put on the machine
+  local keep_config=0 a
+  for a in "$@"; do [[ "$a" == "--keep-config" ]] && keep_config=1; done
+  local cfg="${XDG_CONFIG_HOME:-$HOME/.config}/claude-xbox"
+  local state="${XDG_STATE_HOME:-$HOME/.local/state}/claude-xbox"
+  local data="${XDG_DATA_HOME:-$HOME/.local/share}/claude-xbox"
+  local run="${XDG_RUNTIME_DIR:-/tmp/claude-xbox-$(id -u)}"
+  local launcher="$HOME/.local/bin/claude-xbox"
+  local cdir="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+
+  # 1. stop the daemon (any version: they all share the same socket/pid file)
+  if [[ -n "$PY" ]]; then "$PY" "$SCRIPT" stop >/dev/null 2>&1 || true; fi
+  local pidf="$run/claude-xbox.pid"
+  if [[ -f "$pidf" ]]; then
+    local pid; pid="$(cat "$pidf" 2>/dev/null)"
+    if [[ -n "$pid" ]] && grep -q xbox_claude "/proc/$pid/cmdline" 2>/dev/null; then kill "$pid" 2>/dev/null || true; fi
+  fi
+  rm -f "$run/claude-xbox.sock" "$pidf"
+  echo "stopped: daemon"
+
+  # 2. files
+  if [[ -f "$launcher" ]] && grep -q "installed by /xbox:setup" "$launcher" 2>/dev/null; then
+    rm -f "$launcher"; echo "removed: $launcher"
+  fi
+  for d in "$state" "$data"; do [[ -e "$d" ]] && rm -rf "$d" && echo "removed: $d"; done
+  if (( keep_config )); then
+    [[ -e "$cfg" ]] && echo "kept:    $cfg"
+  else
+    [[ -e "$cfg" ]] && rm -rf "$cfg" && echo "removed: $cfg"
+  fi
+
+  # 3. the plugin itself
+  if command -v claude >/dev/null 2>&1; then
+    claude plugin uninstall xbox@xbox-claude >/dev/null 2>&1 && echo "removed: plugin xbox@xbox-claude"
+    claude plugin marketplace remove xbox-claude >/dev/null 2>&1 && echo "removed: marketplace xbox-claude"
+  else
+    echo "note:    'claude' not on PATH; in Claude Code run: /plugin uninstall xbox@xbox-claude"
+  fi
+  local cache="$cdir/plugins/cache/xbox-claude"
+  echo "removed: $cache"
+  echo "done. Restart any open Claude Code sessions."
+  # last: delete the plugin's own files (exec so bash doesn't read this script again)
+  exec rm -rf "$cache"
+}
+
 case "${1:-}" in
+  uninstall) shift; uninstall "$@" ;;
   setup) check; install_launcher; "$PY" "$SCRIPT" start; exit 0 ;;
   doctor) check; exit 0 ;;
   hook-start)

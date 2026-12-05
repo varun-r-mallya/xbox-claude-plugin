@@ -851,6 +851,16 @@ class Daemon:
         finally:
             writer.close()
 
+    async def _watch_own_files(self):
+        """Exit when the plugin is uninstalled out from under us."""
+        me = Path(__file__).resolve()
+        while True:
+            await asyncio.sleep(10)
+            if not me.exists() or not DEFAULT_CONFIG_PATH.exists():
+                log("plugin files are gone (uninstalled?); exiting")
+                self.stop_event.set()
+                return
+
     async def run(self):
         RUNTIME_DIR.mkdir(parents=True, exist_ok=True)
         if SOCK_PATH.exists():
@@ -862,11 +872,13 @@ class Daemon:
         for sig in (signal.SIGTERM, signal.SIGINT):
             loop.add_signal_handler(sig, self.stop_event.set)
         task = asyncio.ensure_future(self.controller_loop())
+        watchdog = asyncio.ensure_future(self._watch_own_files())
         log(f"daemon running (pid {os.getpid()}), socket {SOCK_PATH}")
         try:
             await self.stop_event.wait()
         finally:
             task.cancel()
+            watchdog.cancel()
             server.close()
             self.kbd.close()
             for p in (SOCK_PATH, PID_PATH):

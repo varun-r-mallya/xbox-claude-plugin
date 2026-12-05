@@ -3,28 +3,44 @@
     "SessionStart": [
       {
         "hooks": [
-          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/xboxctl hook-start", "timeout": 10 }
+          {
+            "type": "command",
+            "command": "X=\"${CLAUDE_PLUGIN_ROOT}/bin/xboxctl\"; [ -x \"$X\" ] && \"$X\" hook-start; exit 0",
+            "timeout": 10
+          }
         ]
       }
     ],
     "SessionEnd": [
       {
         "hooks": [
-          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/xboxctl hook-end", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "X=\"${CLAUDE_PLUGIN_ROOT}/bin/xboxctl\"; [ -x \"$X\" ] && \"$X\" hook-end; exit 0",
+            "timeout": 5
+          }
         ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/xboxctl hook-rumble done", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "X=\"${CLAUDE_PLUGIN_ROOT}/bin/xboxctl\"; [ -x \"$X\" ] && \"$X\" hook-rumble done; exit 0",
+            "timeout": 5
+          }
         ]
       }
     ],
     "Notification": [
       {
         "hooks": [
-          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/xboxctl hook-rumble attention", "timeout": 5 }
+          {
+            "type": "command",
+            "command": "X=\"${CLAUDE_PLUGIN_ROOT}/bin/xboxctl\"; [ -x \"$X\" ] && \"$X\" hook-rumble attention; exit 0",
+            "timeout": 5
+          }
         ]
       }
     ]
