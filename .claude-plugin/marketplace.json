@@ -1,6 +1,8 @@
 {
   "name": "xbox-claude",
-  "owner": { "name": "mallya" },
+  "owner": {
+    "name": "Varun R Mallya"
+  },
   "plugins": [
     {
       "name": "xbox",

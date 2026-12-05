@@ -1,0 +1,43 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check
+        run: |
+          python3 -m py_compile scripts/xbox_claude.py
+          for f in .claude-plugin/*.json hooks/hooks.json config/default.json; do python3 -m json.tool "$f" >/dev/null; done
+          bash -n bin/xboxctl
+          tag="${GITHUB_REF_NAME#v}"
+          ver="$(python3 -c 'import json;print(json.load(open(".claude-plugin/plugin.json"))["version"])')"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "$tag" != "$ver" ]; then
+            echo "tag v$tag does not match plugin.json version $ver"; exit 1
+          fi
+
+      - name: Package
+        run: |
+          name="xbox-claude-plugin-${GITHUB_REF_NAME}"
+          mkdir -p dist
+          git archive --format=zip --prefix="$name/" -o "dist/$name.zip" HEAD
+          git archive --format=tar.gz --prefix="$name/" -o "dist/$name.tar.gz" HEAD
+          (cd dist && sha256sum * > SHA256SUMS)
+
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); else args=(--generate-notes); fi
+          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" "${args[@]}"

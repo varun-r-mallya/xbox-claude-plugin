@@ -1,7 +1,19 @@
 {
   "name": "xbox",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Control Claude Code with an Xbox controller (USB or Bluetooth) on Linux. Buttons become keystrokes; the controller rumbles when Claude finishes or needs you.",
-  "author": { "name": "mallya" },
-  "keywords": ["xbox", "gamepad", "controller", "accessibility", "linux"]
+  "author": {
+    "name": "Varun R Mallya",
+    "url": "https://github.com/varun-r-mallya"
+  },
+  "keywords": [
+    "xbox",
+    "gamepad",
+    "controller",
+    "accessibility",
+    "linux"
+  ],
+  "homepage": "https://github.com/varun-r-mallya/xbox-claude-plugin",
+  "repository": "https://github.com/varun-r-mallya/xbox-claude-plugin",
+  "license": "MIT"
 }

@@ -1,110 +1,123 @@
-# xbox: Claude Code Linux plugin for Xbox controllers
+# 🎮 xbox-claude
 
-A Claude Code plugin for Linux. A small daemon reads your Xbox controller (USB via
-`xpad`, Bluetooth via `hid_microsoft`/`xpadneo`) and turns buttons into keystrokes
-on a virtual keyboard (`/dev/uinput`), so they go to the focused terminal. It
-works on Wayland and X11. Hooks make the controller rumble when Claude finishes a
-turn or needs your attention.
+**Drive Claude Code from your couch with an Xbox controller.**
+Approve edits with A, interrupt with B, talk to Claude by clicking the right stick. The controller buzzes when Claude finishes or needs you.
 
-## Default mapping
+[![release](https://img.shields.io/github/v/release/varun-r-mallya/xbox-claude-plugin)](https://github.com/varun-r-mallya/xbox-claude-plugin/releases)
+![platform](https://img.shields.io/badge/platform-Linux-informational)
+[![license](https://img.shields.io/github/license/varun-r-mallya/xbox-claude-plugin)](LICENSE)
 
-| Button | Key | What it does in Claude Code |
-|---|---|---|
-| A | Enter | Submit / confirm the selected option |
-| B | Esc | Interrupt Claude / cancel / close menu (twice: rewind) |
-| X | types `continue` + Enter | Quick "keep going" |
-| Y | Shift+Tab | Cycle permission mode (default / accept edits / plan) |
-| D-pad, left stick | Arrow keys | Move through menus, permission options, prompt history |
-| Right stick ↑/↓ | PageUp / PageDown | Scroll |
-| Right stick ←/→ | Home / End | |
-| LB | Ctrl+O | Toggle transcript / verbose view |
-| RB | Tab | Autocomplete |
-| LT (hold) | Backspace | Delete (auto-repeats while held) |
-| RT (hold) | Space | Space; push-to-talk when voice dictation is on |
-| View | Ctrl+C | Clear input; press twice to exit |
-| Menu | `/` | Open the slash-command menu (then use the D-pad and A) |
-| Xbox button | — | Pause/resume the controller (short rumble = paused) |
-| L3 | Ctrl+T | Task list |
-| R3 (click right stick) | Space, latched | **Voice:** click to start talking, click again to stop (short rumble = listening, soft pulse = stopped) |
+<!-- DEMO: drop the recorded clip here (drag the .mp4 into a GitHub issue/PR editor to get a URL, then paste it on its own line) -->
 
-Voice: R3 works with Claude Code's voice mode in `hold` mode (`/voice`, hold Space to
-talk). The controller holds Space down for you between clicks, so you don't have to keep
-the stick pressed. Pausing the controller or disconnecting it releases the latch.
+- **Works with any Xbox controller.** USB (`xpad`) or Bluetooth (`hid_microsoft` / `xpadneo`). Other evdev gamepads usually work too.
+- **Voice.** Click R3 to start dictating and click it again to stop. Uses Claude Code's built-in voice mode.
+- **Rumble notifications.** One pulse when Claude is done, two when it's waiting on a permission prompt.
+- **Remappable.** Plain JSON, or just ask: `/xbox:mapping make X type "ship it"`.
+- **No root.** Uses `/dev/uinput`, so it works on Wayland and X11.
 
-Rumble: one soft pulse when Claude finishes (`Stop` hook), two strong pulses when it
-needs you (`Notification` hook: permission prompts, idle input).
-
-Keystrokes go to **whichever window has focus**. Press the Xbox button to pause the
-controller before you use it for anything else.
-
-## Install
+## Quick start
 
 ```sh
-claude plugin marketplace add varun-r-mallya/xbox-claude-plugin   # private repo: needs GitHub access (gh auth / SSH)
+claude plugin marketplace add varun-r-mallya/xbox-claude-plugin
 claude plugin install xbox@xbox-claude
 ```
 
-Then in Claude Code run `/xbox:setup`. It installs `python-evdev` into
-`~/.local/share/claude-xbox/venv` and starts the daemon. After that, a `SessionStart`
-hook starts the daemon automatically. The daemon picks up the controller when you
-connect it or reconnect it.
+Then, inside Claude Code:
 
-Commands: `/xbox:status`, `/xbox:start`, `/xbox:stop`,
-`/xbox:mapping [change you want]`.
-
-CLI (outside Claude): `bin/xboxctl {start|stop|status|monitor|devices|rumble|pause|resume|reload|print-config}`.
-
-### Requirements
-
-- Linux and Python 3.9+.
-- Write access to `/dev/uinput`. Being in the `input` group is usually enough. Otherwise add
-  `/etc/udev/rules.d/60-claude-xbox.rules` containing
-  `KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"`.
-- Bluetooth: pair with `bluetoothctl` (hold the pair button on the controller, then `scan on`,
-  `pair <MAC>`, `trust <MAC>`, `connect <MAC>`).
-
-### If you use keyd (or another key remapper)
-
-keyd's `[ids] *` also grabs this plugin's virtual keyboard, so your remaps apply to
-controller keys too. For example, `esc = capslock` would make B send CapsLock. There are two fixes:
-
-**Option A: cancel it out in this plugin's config.** No sudo needed. In
-`~/.config/claude-xbox/config.json`, set `output_remap` to the reverse of your keyd swap:
-
-```json
-{ "output_remap": { "esc": "capslock", "capslock": "esc" } }
+```
+/xbox:setup
 ```
 
-`output_remap` changes the key the plugin actually sends, after the button mapping is applied.
-keyd then swaps it back, so B arrives as Esc.
+Setup installs `python-evdev` into a private venv and starts the daemon. After that, the daemon starts automatically with every Claude Code session, and it picks up your controller whenever it connects.
 
-**Option B: exclude the plugin's keyboard in keyd.** Add `-1209:0b0c` under `[ids]` in
-`/etc/keyd/default.conf`, then run `sudo keyd reload`. If you choose this option, remove
-`output_remap`.
+**Requirements:** Linux, Python 3.9+, and write access to `/dev/uinput`. Being in the `input` group (or logged in at the local seat) is usually enough; `/xbox:setup` tells you if it isn't.
 
-## Customizing
+## Controls
 
-Put overrides in `~/.config/claude-xbox/config.json`. Only the entries you change are needed:
+| Button | Sends | In Claude Code |
+|---|---|---|
+| **A** | Enter | Submit, approve the highlighted option |
+| **B** | Esc | Interrupt, cancel. Press twice to rewind |
+| **X** | `continue⏎` | "Keep going" |
+| **Y** | Shift+Tab | Cycle permission mode |
+| **D-pad / left stick** | Arrows | Menus, permission options, prompt history |
+| **Right stick** | PgUp/PgDn, Home/End | Scroll |
+| **R3** (click right stick) | Space, latched | **Voice**: click to talk, click to stop |
+| **LB** | Ctrl+O | Expand transcript |
+| **RB** | Tab | Autocomplete |
+| **LT / RT** (hold) | Backspace / Space | |
+| **Menu** | `/` | Slash-command menu |
+| **View** | Ctrl+C | Clear input. Press twice to quit |
+| **L3** | Ctrl+T | Task list |
+| **Xbox button** | — | Pause/resume the controller |
 
-```json
-{ "mapping": { "X": "text:yes, do it\\n", "SHARE": "ctrl+r" }, "rumble": true }
+**Voice** needs Claude Code's voice mode turned on (`/voice`) in `hold` mode. R3 holds Space down for you between clicks.
+
+## How it works
+
+```
+controller ──evdev──▶ xbox daemon ──uinput──▶ virtual keyboard ──▶ focused window
+                          ▲
+Claude Code hooks ─unix socket─┘  (Stop → rumble once, Notification → rumble twice)
 ```
 
-Value formats:
-- A key combo, held while the button is held: `enter`, `ctrl+o`, `shift+tab`, `f5`.
-- `text:...` types text (US-layout ASCII; `\n` = Enter).
-- `latch:KEY` presses KEY on the first click and holds it until the next click (used for hands-free voice).
-- `pause` toggles the controller on and off.
-- `none` unbinds the button.
+A small Python daemon (`scripts/xbox_claude.py`, ~770 lines, one dependency) reads the controller. It translates button presses into key presses on a virtual keyboard, and listens on a Unix socket so Claude Code's hooks can trigger rumble. The plugin itself is just slash commands and hooks that start and talk to the daemon.
 
-Run `xboxctl reload` (or `/xbox:mapping`) to apply changes. If a button does the wrong thing,
-run `xboxctl monitor` to see the raw codes your controller sends.
+## Things you should know
 
-Other options:
-- `output_remap`: change the key that is finally sent (see the keyd section).
-- `device_name`: prefer a controller whose name contains this text.
-- `grab`: grab the controller exclusively so games and other apps don't see its input.
-- `stick_threshold`, `trigger_threshold`.
-- `rumble`.
+- **Keystrokes go to whichever window is focused.** The virtual keyboard is a real keyboard as far as Linux is concerned. Press the **Xbox button** to pause the controller before you switch to another app.
+- **Close it before gaming.** A game reads the controller too, so it gets both the button press and the fake keystroke (B → Esc opens most pause menus). Run `/xbox:stop` first. It starts again with your next Claude Code session.
+- **The daemon outlives Claude Code.** It keeps running after you quit, until `/xbox:stop`, logout, or reboot.
+- **`input` group = keyboard access.** Any program you run in that group can read and inject keystrokes. That's true without this plugin too, but now you know.
+- **Linux only.** `text:` macros assume a US keyboard layout.
 
-Logs: `~/.local/state/claude-xbox/daemon.log`.
+## Configure
+
+Overrides go in `~/.config/claude-xbox/config.json`. You only need the keys you change:
+
+```json
+{
+  "mapping": {
+    "X": "text:looks good, ship it\\n",
+    "Y": "latch:space",
+    "RB": "ctrl+r"
+  }
+}
+```
+
+| Value | Meaning |
+|---|---|
+| `enter`, `ctrl+o`, `shift+tab`, `f5` | Key combo, held while the button is held |
+| `text:...` | Types text on press (`\n` = Enter) |
+| `latch:KEY` | First click holds KEY, next click releases it |
+| `pause` / `none` | Toggle the controller / unbind |
+
+Button names: `A B X Y LB RB LT RT VIEW MENU GUIDE SHARE L3 R3`, `DPAD_*`, `LS_*`, `RS_*` (`UP DOWN LEFT RIGHT`).
+Other options: `rumble`, `grab` (exclusive access to the controller), `device_name`, `stick_threshold`, `trigger_threshold`, `output_remap`.
+
+Apply changes with `xboxctl reload`, or use `/xbox:mapping`, which edits the file and reloads for you.
+
+## Commands
+
+| In Claude Code | Shell (`bin/xboxctl`) |
+|---|---|
+| `/xbox:setup` | `setup` |
+| `/xbox:start`, `/xbox:stop`, `/xbox:status` | `start`, `stop`, `status` |
+| `/xbox:mapping [change]` | `print-config`, `reload` |
+| `/xbox:demo`: scripted demo for screen recordings ([shot list](docs/DEMO.md)) | `rumble`, `pause`, `resume`, `monitor`, `devices` |
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| Nothing happens | Run `/xbox:status`. Make sure the terminal is focused and the controller isn't paused (press the Xbox button). |
+| Wrong button does the wrong thing | `xboxctl monitor` prints the raw codes your controller sends. Remap in the config. |
+| B sends CapsLock (or other remaps leak in) | A remapper like keyd is grabbing the virtual keyboard. Exclude `1209:0b0c` in keyd's `[ids]`, or cancel the remap with `"output_remap": {"esc": "capslock", "capslock": "esc"}`. |
+| `/dev/uinput` not writable | `sudo usermod -aG input $USER`, then log out and back in. |
+| Controller asleep | Press the Xbox button. The daemon reconnects within about 2 seconds and you'll feel a short rumble. |
+
+Logs: `~/.local/state/claude-xbox/daemon.log`
+
+## License
+
+MIT
