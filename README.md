@@ -1,4 +1,4 @@
-# xbox — control Claude Code with an Xbox controller
+# xbox: Claude Code Linux plugin for Xbox controllers
 
 A Claude Code plugin for Linux. A small daemon reads your Xbox controller (USB via
 `xpad`, Bluetooth via `hid_microsoft`/`xpadneo`) and turns buttons into keystrokes
@@ -35,7 +35,7 @@ controller before you use it for anything else.
 ## Install
 
 ```sh
-claude plugin marketplace add /path/to/xbox-claude-plugin
+claude plugin marketplace add varun-r-mallya/xbox-claude-plugin   # private repo: needs GitHub access (gh auth / SSH)
 claude plugin install xbox@xbox-claude
 ```
 
