@@ -24,7 +24,12 @@ turn or needs your attention.
 | View | Ctrl+C | Clear input; press twice to exit |
 | Menu | `/` | Open the slash-command menu (then use the D-pad and A) |
 | Xbox button | — | Pause/resume the controller (short rumble = paused) |
-| L3 / R3 | Ctrl+T / Ctrl+L | Task list / redraw screen |
+| L3 | Ctrl+T | Task list |
+| R3 (click right stick) | Space, latched | **Voice:** click to start talking, click again to stop (short rumble = listening, soft pulse = stopped) |
+
+Voice: R3 works with Claude Code's voice mode in `hold` mode (`/voice`, hold Space to
+talk). The controller holds Space down for you between clicks, so you don't have to keep
+the stick pressed. Pausing the controller or disconnecting it releases the latch.
 
 Rumble: one soft pulse when Claude finishes (`Stop` hook), two strong pulses when it
 needs you (`Notification` hook: permission prompts, idle input).
@@ -88,6 +93,7 @@ Put overrides in `~/.config/claude-xbox/config.json`. Only the entries you chang
 Value formats:
 - A key combo, held while the button is held: `enter`, `ctrl+o`, `shift+tab`, `f5`.
 - `text:...` types text (US-layout ASCII; `\n` = Enter).
+- `latch:KEY` presses KEY on the first click and holds it until the next click (used for hands-free voice).
 - `pause` toggles the controller on and off.
 - `none` unbinds the button.
 

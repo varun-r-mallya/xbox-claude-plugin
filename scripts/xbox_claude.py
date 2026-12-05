@@ -145,6 +145,8 @@ class Action:
     String forms accepted in config:
       "enter", "ctrl+o", "shift+tab"   -> key combo, held while the button is held
       "text:hello world\\n"            -> types text once on press (\\n = Enter)
+      "latch:space"                    -> click to press-and-hold the key, click again to
+                                          release it (e.g. voice push-to-talk hands-free)
       "pause"                          -> toggle controller pause
       "none" / ""                      -> unbound
     """
@@ -158,6 +160,8 @@ class Action:
             return
         if spec.startswith("text:"):
             self.kind, self.text = "text", spec[5:].encode().decode("unicode_escape")
+        elif spec.startswith("latch:"):
+            self.kind, self.keys = "latch", parse_combo(spec[6:])
         elif spec in ("pause", "toggle_pause"):
             self.kind = "pause"
         else:
@@ -428,12 +432,14 @@ class Daemon:
         self.rumbler: Rumbler | None = None
         self.paused = False
         self.pressed: dict[str, Action] = {}
+        self.latched: dict[str, Action] = {}
         self.stop_event = asyncio.Event()
 
     def reload(self):
         self.cfg = load_config()
         self.actions = {k: Action(v) for k, v in self.cfg["mapping"].items()}
         self.pressed.clear()
+        self.latched.clear()
         self.kbd.set_remap(self.cfg.get("output_remap", {}))
         log("config reloaded")
 
@@ -448,7 +454,17 @@ class Daemon:
                 return
             if self.paused:
                 return
-            if action.kind == "combo":
+            if action.kind == "latch":
+                if name in self.latched:
+                    self.kbd.up(self.latched.pop(name).keys)
+                    log(f"{name}: latch released")
+                    self._rumble("done")
+                else:
+                    self.latched[name] = action
+                    self.kbd.down(action.keys)
+                    log(f"{name}: latch held")
+                    self._rumble("short")
+            elif action.kind == "combo":
                 self.pressed[name] = action
                 self.kbd.down(action.keys)
             elif action.kind == "text":
@@ -458,11 +474,19 @@ class Daemon:
             if action:
                 self.kbd.up(action.keys)
 
-    def set_paused(self, paused: bool):
-        self.paused = paused
+    def _rumble(self, pattern: str):
+        if self.rumbler:
+            asyncio.ensure_future(self.rumbler.pattern(pattern))
+
+    def release_everything(self):
         for name in list(self.pressed):
             self.on_button(name, False)
+        self.latched.clear()
         self.kbd.release_all()
+
+    def set_paused(self, paused: bool):
+        self.paused = paused
+        self.release_everything()
         log("paused" if paused else "resumed")
         if self.rumbler:
             asyncio.ensure_future(self.rumbler.pattern("short" if paused else "done"))
@@ -504,9 +528,7 @@ class Daemon:
             except OSError as ex:
                 log(f"controller disconnected ({ex.strerror or ex})")
             finally:
-                for name in list(self.pressed):
-                    self.on_button(name, False)
-                self.kbd.release_all()
+                self.release_everything()
                 self.dev = None
                 self.rumbler = None
                 try:

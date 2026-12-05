@@ -20,7 +20,7 @@
     "GUIDE": "pause",
     "SHARE": "none",
     "L3": "ctrl+t",
-    "R3": "ctrl+l",
+    "R3": "latch:space",
     "DPAD_UP": "up",
     "DPAD_DOWN": "down",
     "DPAD_LEFT": "left",
