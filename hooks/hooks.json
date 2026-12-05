@@ -7,6 +7,13 @@
         ]
       }
     ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/bin/xboxctl hook-end", "timeout": 5 }
+        ]
+      }
+    ],
     "Stop": [
       {
         "hooks": [

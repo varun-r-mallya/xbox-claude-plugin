@@ -3,11 +3,18 @@
 xbox-claude: drive Claude Code with an Xbox controller.
 
 A small daemon that reads an Xbox (or any evdev gamepad) controller and turns
-button presses into keystrokes on a virtual uinput keyboard, so they land in
-whatever terminal window is focused (works on Wayland and X11). It also listens
-on a Unix socket so Claude Code hooks can make the controller rumble.
+button presses into keystrokes. Keystrokes go, in order of preference, to:
+
+  1. a Claude Code session started with `claude-xbox` (a pty wrapper), or one
+     running in tmux: keys go only to that session, no special permissions;
+  2. a virtual uinput keyboard (needs /dev/uinput access): keys go to whatever
+     window is focused, works on Wayland and X11.
+
+It also listens on a Unix socket so Claude Code hooks can make the controller
+rumble. Pure Python standard library; no dependencies.
 
 Subcommands:
+  run [-- CMD...]   run Claude Code (or CMD) with the controller wired into it
   daemon            run in the foreground
   start             start in the background (no-op if already running)
   stop              stop the background daemon
@@ -33,11 +40,9 @@ import sys
 import time
 from pathlib import Path
 
-try:
-    import evdev
-    from evdev import AbsInfo, InputDevice, UInput, ecodes as e, ff
-except ImportError:  # handled at runtime with a friendly message
-    evdev = None
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import linux_input as evdev  # noqa: E402  (stdlib-only evdev/uinput)
+from linux_input import InputDevice, UInput, ecodes as e  # noqa: E402
 
 APP = "claude-xbox"
 RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/{APP}-{os.getuid()}")
@@ -173,16 +178,17 @@ class Action:
 # --------------------------------------------------------------------------- #
 
 class Keyboard:
+    """Virtual uinput keyboard: keys go to the focused window."""
+
     def __init__(self, dry_run: bool = False):
         self.dry_run = dry_run
         self.char_table = _build_char_table()
         self.held: dict[int, int] = {}  # keycode -> refcount
         self.ui = None
         if not dry_run:
-            keys = [c for c in e.keys if isinstance(c, int) and 0 < c < 256]
-            self.ui = UInput({e.EV_KEY: keys}, name=VKBD_NAME, vendor=VKBD_VENDOR,
-                             product=VKBD_PRODUCT, version=1, bustype=e.BUS_VIRTUAL)
-            log(f"virtual keyboard created: {self.ui.device.path if self.ui.device else '?'}")
+            self.ui = UInput(sorted(e.KEY), name=VKBD_NAME, vendor=VKBD_VENDOR,
+                             product=VKBD_PRODUCT, version=1)
+            log(f"virtual keyboard created: {self.ui.path or '?'}")
         self.remap: dict[int, int] = {}
 
     def set_remap(self, spec: dict):
@@ -245,6 +251,263 @@ class Keyboard:
         self.release_all()
         if self.ui:
             self.ui.close()
+
+
+# --------------------------------------------------------------------------- #
+# Output: terminal sessions (claude-xbox pty wrapper, tmux panes)
+# --------------------------------------------------------------------------- #
+
+MOD_CODES = {e.KEY_LEFTCTRL: "ctrl", e.KEY_RIGHTCTRL: "ctrl", e.KEY_LEFTSHIFT: "shift",
+             e.KEY_RIGHTSHIFT: "shift", e.KEY_LEFTALT: "alt", e.KEY_RIGHTALT: "alt",
+             e.KEY_LEFTMETA: "meta", e.KEY_RIGHTMETA: "meta"}
+# keys whose escape sequence takes an xterm modifier parameter: (prefix-number, final)
+CSI_KEYS = {e.KEY_UP: ("1", "A"), e.KEY_DOWN: ("1", "B"), e.KEY_RIGHT: ("1", "C"),
+            e.KEY_LEFT: ("1", "D"), e.KEY_HOME: ("1", "H"), e.KEY_END: ("1", "F"),
+            e.KEY_INSERT: ("2", "~"), e.KEY_DELETE: ("3", "~"), e.KEY_PAGEUP: ("5", "~"),
+            e.KEY_PAGEDOWN: ("6", "~"), e.KEY_F5: ("15", "~"), e.KEY_F6: ("17", "~"),
+            e.KEY_F7: ("18", "~"), e.KEY_F8: ("19", "~"), e.KEY_F9: ("20", "~"),
+            e.KEY_F10: ("21", "~"), e.KEY_F11: ("23", "~"), e.KEY_F12: ("24", "~")}
+SS3_KEYS = {e.KEY_F1: "P", e.KEY_F2: "Q", e.KEY_F3: "R", e.KEY_F4: "S"}
+# keys that auto-repeat while held (like a real keyboard); also makes "hold space"
+# voice push-to-talk work through a terminal
+REPEAT_KEYS = {e.KEY_UP, e.KEY_DOWN, e.KEY_LEFT, e.KEY_RIGHT, e.KEY_BACKSPACE, e.KEY_DELETE,
+               e.KEY_SPACE, e.KEY_PAGEUP, e.KEY_PAGEDOWN}
+REPEAT_DELAY, REPEAT_INTERVAL = 0.5, 0.033
+
+
+def encode_key(code: int, mods: set[str], chars: dict[int, tuple[str, str]]) -> bytes:
+    """Translate a key + modifiers into what a terminal would send."""
+    ctrl, shift, alt = "ctrl" in mods, "shift" in mods, "alt" in mods
+    if code in CSI_KEYS:
+        num, final = CSI_KEYS[code]
+        m = 1 + shift + 2 * alt + 4 * ctrl
+        if m == 1:
+            seq = f"\x1b[{final}" if final != "~" else f"\x1b[{num}~"
+        else:
+            seq = f"\x1b[1;{m}{final}" if final != "~" else f"\x1b[{num};{m}~"
+        return seq.encode()
+    if code in SS3_KEYS:
+        return f"\x1bO{SS3_KEYS[code]}".encode()
+    special = {e.KEY_ENTER: "\r", e.KEY_ESC: "\x1b", e.KEY_BACKSPACE: "\x08" if ctrl else "\x7f",
+               e.KEY_TAB: "\x1b[Z" if shift else "\t", e.KEY_SPACE: "\x00" if ctrl else " "}
+    if code in special:
+        s = special[code]
+    elif code in chars:
+        plain, shifted = chars[code]
+        s = shifted if shift else plain
+        if ctrl:
+            c = plain
+            if c.isalpha():
+                s = chr(ord(c) - ord("a") + 1)
+            elif c in "[\\]":
+                s = chr(ord(c) - ord("[") + 0x1B)
+            elif c == "/":
+                s = "\x1f"
+    else:
+        return b""
+    return (("\x1b" if alt else "") + s).encode()
+
+
+class Sink:
+    label = "?"
+
+    async def send(self, data: bytes) -> bool:
+        raise NotImplementedError
+
+
+class PtySink(Sink):
+    """A `claude-xbox` session connected over the control socket."""
+
+    def __init__(self, writer, label):
+        self.writer, self.label = writer, f"claude-xbox ({label})"
+
+    async def send(self, data):
+        try:
+            self.writer.write(data)
+            await self.writer.drain()
+            return True
+        except (ConnectionError, OSError):
+            return False
+
+
+class TmuxSink(Sink):
+    def __init__(self, pane, socket_path):
+        self.pane, self.socket_path = pane, socket_path
+        self.label = f"tmux pane {pane}"
+
+    async def send(self, data):
+        cmd = ["tmux"] + (["-S", self.socket_path] if self.socket_path else []) + \
+            ["send-keys", "-t", self.pane, "-H"] + [f"{b:02x}" for b in data]
+        try:
+            p = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.DEVNULL,
+                                                     stderr=asyncio.subprocess.DEVNULL)
+            return await p.wait() == 0
+        except OSError:
+            return False
+
+
+class TermOutput:
+    """Sends keystrokes as terminal bytes to the most recently attached session."""
+
+    def __init__(self):
+        self.sinks: list[Sink] = []
+        self.held: dict[int, int] = {}
+        self.repeaters: dict[int, asyncio.Task] = {}
+        self.queue: asyncio.Queue = asyncio.Queue()
+        self.chars: dict[int, tuple[str, str]] = {}
+        for ch, (code, shift) in _build_char_table().items():
+            if ch in "\n\t ":
+                continue
+            plain, shifted = self.chars.get(code, ("", ""))
+            self.chars[code] = (plain, ch) if shift else (ch, shifted)
+        self.writer_task = asyncio.ensure_future(self._writer())
+
+    @property
+    def active(self) -> Sink | None:
+        return self.sinks[-1] if self.sinks else None
+
+    def attach(self, sink: Sink):
+        self.release_all()
+        self.sinks = [s for s in self.sinks if s.label != sink.label] + [sink]
+        log(f"output attached: {sink.label}")
+
+    def detach(self, sink_or_label):
+        label = sink_or_label if isinstance(sink_or_label, str) else sink_or_label.label
+        before = len(self.sinks)
+        self.sinks = [s for s in self.sinks if s.label != label]
+        if len(self.sinks) != before:
+            self.release_all()
+            log(f"output detached: {label}")
+
+    async def _writer(self):
+        while True:
+            data, pause = await self.queue.get()
+            sink = self.active
+            if sink and data and not await sink.send(data):
+                self.detach(sink)
+            if pause:
+                await asyncio.sleep(pause)
+
+    def _send(self, data: bytes, pause: float = 0.0):
+        self.queue.put_nowait((data, pause))
+
+    def _mods(self) -> set[str]:
+        return {MOD_CODES[c] for c in self.held if c in MOD_CODES}
+
+    async def _repeat(self, data: bytes):
+        await asyncio.sleep(REPEAT_DELAY)
+        while True:
+            if self.queue.empty():
+                self._send(data)
+            await asyncio.sleep(REPEAT_INTERVAL)
+
+    def down(self, codes: list[int]):
+        for c in codes:
+            self.held[c] = self.held.get(c, 0) + 1
+            if self.held[c] == 1 and c not in MOD_CODES:
+                data = encode_key(c, self._mods(), self.chars)
+                self._send(data)
+                if c in REPEAT_KEYS and data:
+                    self.repeaters[c] = asyncio.ensure_future(self._repeat(data))
+
+    def up(self, codes: list[int]):
+        for c in reversed(codes):
+            if c in self.held:
+                self.held[c] -= 1
+                if self.held[c] <= 0:
+                    del self.held[c]
+                    t = self.repeaters.pop(c, None)
+                    if t:
+                        t.cancel()
+
+    def type_text(self, text: str):
+        # Send Enter separately so Claude Code doesn't treat it as part of a paste.
+        for i, chunk in enumerate(text.split("\n")):
+            if i:
+                self._send(b"\r", 0.03)
+            if chunk:
+                self._send(chunk.encode(), 0.05)
+
+    def release_all(self):
+        for t in self.repeaters.values():
+            t.cancel()
+        self.repeaters.clear()
+        self.held.clear()
+
+
+class Output:
+    """Routes key events to an attached terminal session, else the virtual keyboard."""
+
+    def __init__(self, mode: str, dry_run: bool):
+        self.mode = mode  # auto | terminal | uinput
+        self.dry_run = dry_run
+        self.term = TermOutput()
+        self.kbd: Keyboard | None = None
+        self.kbd_error = ""
+        if mode != "terminal":
+            try:
+                self.kbd = Keyboard(dry_run=dry_run)
+            except OSError as ex:
+                self.kbd_error = f"{ex.strerror or ex}"
+                log(f"virtual keyboard unavailable ({self.kbd_error}); "
+                    "use `claude-xbox` or tmux to drive Claude Code")
+        self._target = None
+        self._warned = False
+
+    def _pick(self):
+        if self.mode != "uinput" and self.term.active:
+            t = self.term
+        elif self.mode != "terminal" and self.kbd:
+            t = self.kbd
+        else:
+            t = None
+        if t is not self._target:
+            for x in (self.term, self.kbd):
+                if x:
+                    x.release_all()
+            self._target = t
+        if t is None and not self._warned:
+            log("button pressed but there is nowhere to send it: start Claude Code with "
+                "`claude-xbox` (or inside tmux), or grant /dev/uinput access")
+            self._warned = True
+        return t
+
+    def describe(self) -> str:
+        if self.mode != "uinput" and self.term.active:
+            return f"{self.term.active.label}  (keys go only to that session)"
+        if self.mode != "terminal" and self.kbd:
+            return "virtual keyboard  (keys go to the focused window)"
+        why = f": {self.kbd_error}" if self.kbd_error else ""
+        return f"none yet{why}  -> start Claude Code with `claude-xbox` or inside tmux"
+
+    def down(self, codes):
+        t = self._pick()
+        if t:
+            t.down(codes)
+
+    def up(self, codes):
+        for x in (self.term, self.kbd):
+            if x:
+                x.up(codes)
+
+    def type_text(self, text):
+        t = self._pick()
+        if t:
+            t.type_text(text)
+
+    def release_all(self):
+        for x in (self.term, self.kbd):
+            if x:
+                x.release_all()
+
+    def set_remap(self, spec):
+        if self.kbd:
+            self.kbd.set_remap(spec)
+
+    def close(self):
+        self.release_all()
+        if self.kbd:
+            self.kbd.close()
 
 
 # --------------------------------------------------------------------------- #
@@ -323,7 +586,7 @@ class AxisMap:
 
     def __init__(self, dev, cfg):
         caps = dev.capabilities()
-        absinfo: dict[int, AbsInfo] = {code: info for code, info in caps.get(e.EV_ABS, [])}
+        absinfo = {code: info for code, info in caps.get(e.EV_ABS, [])}
         self.info = absinfo
         self.stick_on = cfg.get("stick_threshold", 0.6)
         self.stick_off = self.stick_on * 0.6
@@ -389,19 +652,15 @@ class AxisMap:
 class Rumbler:
     def __init__(self, dev, enabled=True):
         self.dev = dev
-        self.ok = enabled and e.EV_FF in dev.capabilities() and e.FF_RUMBLE in dev.capabilities().get(e.EV_FF, [])
+        self.ok = enabled and dev.has_rumble()
 
     async def pulse(self, ms=180, strong=0xC000, weak=0xC000):
         if not self.ok:
             return
         try:
-            rumble = ff.Rumble(strong_magnitude=strong, weak_magnitude=weak)
-            effect = ff.Effect(e.FF_RUMBLE, -1, 0, ff.Trigger(0, 0), ff.Replay(ms, 0),
-                               ff.EffectType(ff_rumble_effect=rumble))
-            eid = self.dev.upload_effect(effect)
-            self.dev.write(e.EV_FF, eid, 1)
+            eid = self.dev.rumble_start(ms, strong, weak)
             await asyncio.sleep(ms / 1000 + 0.05)
-            self.dev.erase_effect(eid)
+            self.dev.rumble_erase(eid)
         except OSError as ex:
             log(f"rumble failed: {ex}")
 
@@ -426,7 +685,7 @@ class Daemon:
     def __init__(self, dry_run=False):
         self.cfg = load_config()
         self.actions = {k: Action(v) for k, v in self.cfg["mapping"].items()}
-        self.kbd = Keyboard(dry_run=dry_run)
+        self.kbd = Output(self.cfg.get("output", "auto"), dry_run)
         self.kbd.set_remap(self.cfg.get("output_remap", {}))
         self.dev = None
         self.rumbler: Rumbler | None = None
@@ -543,7 +802,22 @@ class Daemon:
             parts = line.split()
             cmd = parts[0] if parts else ""
             reply = "ok"
-            if cmd == "status":
+            if cmd == "attach-pty":
+                # Long-lived: keystrokes are streamed back on this connection until it closes.
+                sink = PtySink(writer, parts[1] if len(parts) > 1 else "?")
+                self.kbd.term.attach(sink)
+                self._rumble("short")
+                try:
+                    while await reader.read(1024):
+                        pass
+                finally:
+                    self.kbd.term.detach(sink)
+                return
+            if cmd == "attach-tmux" and len(parts) >= 2:
+                self.kbd.term.attach(TmuxSink(parts[1], parts[2] if len(parts) > 2 else ""))
+            elif cmd == "detach-tmux" and len(parts) >= 2:
+                self.kbd.term.detach(f"tmux pane {parts[1]}")
+            elif cmd == "status":
                 reply = json.dumps({
                     "pid": os.getpid(),
                     "controller": self.dev.name if self.dev else None,
@@ -551,6 +825,7 @@ class Daemon:
                     "rumble": bool(self.rumbler and self.rumbler.ok),
                     "paused": self.paused,
                     "dry_run": self.kbd.dry_run,
+                    "output": self.kbd.describe(),
                     "config": str(CONFIG_PATH if CONFIG_PATH.exists() else DEFAULT_CONFIG_PATH),
                 })
             elif cmd == "rumble":
@@ -623,28 +898,10 @@ def send(cmd: str, timeout=2.0) -> str | None:
         return None
 
 
-def require_evdev():
-    if evdev is None:
-        sys.exit("python-evdev is not installed. Run: xboxctl setup")
-
-
-def preflight() -> list[str]:
-    problems = []
-    if not os.access("/dev/uinput", os.R_OK | os.W_OK):
-        problems.append("/dev/uinput is not writable: add yourself to the 'input' group "
-                        "(sudo usermod -aG input $USER, then log out/in) or add a udev rule "
-                        "(see README).")
-    return problems
-
-
 def cmd_start(args):
-    require_evdev()
     if send("status"):
         print("already running")
         return
-    probs = preflight()
-    if probs:
-        sys.exit("\n".join(probs))
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     logf = open(LOG_PATH, "a")
     cmd = [sys.executable, os.path.abspath(__file__), "daemon"] + (["--dry-run"] if args.dry_run else [])
@@ -653,7 +910,8 @@ def cmd_start(args):
     for _ in range(30):
         time.sleep(0.1)
         if send("status"):
-            print(f"started (log: {LOG_PATH})")
+            if not getattr(args, "quiet", False):
+                print(f"started (log: {LOG_PATH})")
             return
     sys.exit(f"daemon did not come up; see {LOG_PATH}")
 
@@ -678,6 +936,7 @@ def cmd_status(_):
     print(f"daemon:     running (pid {st['pid']}){' [DRY RUN]' if st['dry_run'] else ''}")
     print(f"controller: {st['controller'] or 'none connected (waiting)'}"
           + (f"  [{st['path']}]" if st['path'] else ""))
+    print(f"keys go to: {st.get('output', '?')}")
     print(f"rumble:     {'available' if st['rumble'] else 'unavailable'}")
     print(f"paused:     {'yes (press Guide/Xbox button to resume)' if st['paused'] else 'no'}")
     print(f"config:     {st['config']}")
@@ -700,7 +959,6 @@ def cmd_simple(name):
 
 
 def cmd_monitor(_):
-    require_evdev()
     devs = find_controllers()
     if not devs:
         sys.exit("no controller found")
@@ -719,7 +977,6 @@ def cmd_monitor(_):
 
 
 def cmd_devices(_):
-    require_evdev()
     devs = find_controllers()
     if not devs:
         print("no gamepads found")
@@ -738,32 +995,158 @@ def cmd_print_config(_):
         print(f"{k:<{width}}  {v}")
 
 
+def cmd_run(argv: list[str]):
+    """Run Claude Code inside a pseudo-terminal and feed controller keys into it.
+
+    `xboxctl run [claude args...]` runs claude; `xboxctl run -- CMD [args...]` runs CMD."""
+    import errno as _errno
+    import fcntl
+    import pty
+    import select
+    import struct
+    import termios
+    import tty
+
+    if argv and argv[0] == "--":
+        cmd = argv[1:] or ["claude"]
+    else:
+        cmd = ["claude"] + argv
+    if send("status") is None:
+        cmd_start(argparse.Namespace(dry_run=False, quiet=True))
+
+    pid, master = pty.fork()
+    if pid == 0:
+        os.environ["XBOX_CLAUDE_PTY"] = "1"
+        try:
+            os.execvp(cmd[0], cmd)
+        except OSError as ex:
+            print(f"claude-xbox: cannot run {cmd[0]}: {ex.strerror}", file=sys.stderr)
+            os._exit(127)
+
+    stdin = sys.stdin.fileno()
+    stdout = sys.stdout.fileno()
+    is_tty = os.isatty(stdin)
+
+    def sync_size(*_):
+        if is_tty:
+            try:
+                size = fcntl.ioctl(stdin, termios.TIOCGWINSZ, b"\0" * 8)
+                fcntl.ioctl(master, termios.TIOCSWINSZ, size)
+            except OSError:
+                pass
+            try:
+                os.kill(pid, signal.SIGWINCH)
+            except ProcessLookupError:
+                pass
+
+    sync_size()
+    signal.signal(signal.SIGWINCH, sync_size)
+    old = termios.tcgetattr(stdin) if is_tty else None
+    if is_tty:
+        tty.setraw(stdin)
+
+    sock, next_try = None, 0.0
+    stdin_open = True
+
+    def connect():
+        try:
+            s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            s.connect(str(SOCK_PATH))
+            s.sendall(f"attach-pty {pid}\n".encode())
+            return s
+        except OSError:
+            return None
+
+    try:
+        while True:
+            if sock is None and time.monotonic() >= next_try:
+                sock = connect()
+                next_try = time.monotonic() + 3
+            fds = [master] + ([stdin] if stdin_open else []) + ([sock] if sock else [])
+            try:
+                ready, _, _ = select.select(fds, [], [], 1.0)
+            except InterruptedError:
+                continue
+            if master in ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError as ex:
+                    if ex.errno == _errno.EIO:
+                        break
+                    raise
+                if not data:
+                    break
+                os.write(stdout, data)
+            if stdin_open and stdin in ready:
+                data = os.read(stdin, 65536)
+                if data:
+                    os.write(master, data)
+                else:
+                    stdin_open = False
+            if sock and sock in ready:
+                try:
+                    data = sock.recv(65536)
+                except OSError:
+                    data = b""
+                if data:
+                    os.write(master, data)
+                else:
+                    sock.close()
+                    sock = None
+    finally:
+        if old is not None:
+            termios.tcsetattr(stdin, termios.TCSAFLUSH, old)
+        if sock:
+            sock.close()
+    _, status = os.waitpid(pid, 0)
+    return os.waitstatus_to_exitcode(status) if hasattr(os, "waitstatus_to_exitcode") else status >> 8
+
+
+def cmd_tmux(attach: bool):
+    def f(args):
+        pane = os.environ.get("TMUX_PANE")
+        tmux = os.environ.get("TMUX", "")
+        if not pane or not tmux or os.environ.get("XBOX_CLAUDE_PTY"):
+            return 0
+        sock_path = tmux.split(",")[0]
+        send(f"attach-tmux {pane} {sock_path}" if attach else f"detach-tmux {pane}")
+        return 0
+    return f
+
+
 def main():
     p = argparse.ArgumentParser(prog="xboxctl", description="Control Claude Code with an Xbox controller")
     sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("run", help="run Claude Code with the controller wired in (args go to claude)")
     d = sub.add_parser("daemon"); d.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("start"); s.add_argument("--dry-run", action="store_true")
+    s.add_argument("-q", "--quiet", action="store_true")
     sub.add_parser("stop")
     sub.add_parser("status")
     r = sub.add_parser("rumble"); r.add_argument("pattern", nargs="?", default="short")
     r.add_argument("-q", "--quiet", action="store_true")
-    for n in ("pause", "resume", "toggle", "reload"):
+    for n in ("pause", "resume", "toggle", "reload", "attach-tmux", "detach-tmux"):
         sub.add_parser(n)
     sub.add_parser("monitor")
     sub.add_parser("devices")
     sub.add_parser("print-config")
+    if len(sys.argv) > 1 and sys.argv[1] == "run":
+        return cmd_run(sys.argv[2:])
     args = p.parse_args()
 
     if args.cmd == "daemon":
-        require_evdev()
         if send("status"):
             sys.exit("already running")
-        asyncio.run(Daemon(dry_run=args.dry_run).run())
+
+        async def _main():
+            await Daemon(dry_run=args.dry_run).run()
+        asyncio.run(_main())
         return 0
     handlers = {
         "start": cmd_start, "stop": cmd_stop, "status": cmd_status,
         "rumble": cmd_simple("rumble"), "pause": cmd_simple("pause"), "resume": cmd_simple("resume"),
         "toggle": cmd_simple("toggle"), "reload": cmd_simple("reload"),
+        "attach-tmux": cmd_tmux(True), "detach-tmux": cmd_tmux(False),
         "monitor": cmd_monitor, "devices": cmd_devices, "print-config": cmd_print_config,
     }
     return handlers[args.cmd](args) or 0

@@ -1,5 +1,6 @@
 {
   "_comment": "Copy to ~/.config/claude-xbox/config.json and edit; entries there override these. Values: a key combo held while pressed ('enter', 'ctrl+o', 'shift+tab'), 'text:...' to type text on press (\\n = Enter), 'pause' to toggle the controller on/off, or 'none'.",
+  "output": "auto",
   "device_name": "",
   "rumble": true,
   "grab": false,

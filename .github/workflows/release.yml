@@ -16,9 +16,10 @@ jobs:
 
       - name: Check
         run: |
-          python3 -m py_compile scripts/xbox_claude.py
+          python3 -m py_compile scripts/xbox_claude.py scripts/linux_input.py
           for f in .claude-plugin/*.json hooks/hooks.json config/default.json; do python3 -m json.tool "$f" >/dev/null; done
-          bash -n bin/xboxctl
+          bash -n bin/xboxctl && bash -n bin/claude-xbox
+          python3 scripts/xbox_claude.py print-config >/dev/null
           tag="${GITHUB_REF_NAME#v}"
           ver="$(python3 -c 'import json;print(json.load(open(".claude-plugin/plugin.json"))["version"])')"
           if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "$tag" != "$ver" ]; then

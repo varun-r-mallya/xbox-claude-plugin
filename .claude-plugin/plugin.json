@@ -1,7 +1,7 @@
 {
   "name": "xbox",
-  "version": "0.3.0",
-  "description": "Control Claude Code with an Xbox controller (USB or Bluetooth) on Linux. Buttons become keystrokes; the controller rumbles when Claude finishes or needs you.",
+  "version": "0.4.0",
+  "description": "Drive Claude Code with an Xbox controller (USB or Bluetooth) on Linux. Zero dependencies, no sudo. Rumbles when Claude finishes or needs you.",
   "author": {
     "name": "Varun R Mallya",
     "url": "https://github.com/varun-r-mallya"

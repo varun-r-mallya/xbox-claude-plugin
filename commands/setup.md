@@ -1,7 +1,14 @@
 ---
-description: Install dependencies for the Xbox controller daemon and start it
+description: Check your system, install the claude-xbox launcher, and start the controller daemon
 allowed-tools: Bash(${CLAUDE_PLUGIN_ROOT}/bin/xboxctl:*)
 ---
-Run `${CLAUDE_PLUGIN_ROOT}/bin/xboxctl setup`, then `${CLAUDE_PLUGIN_ROOT}/bin/xboxctl start`, then `${CLAUDE_PLUGIN_ROOT}/bin/xboxctl status`.
+!`${CLAUDE_PLUGIN_ROOT}/bin/xboxctl setup 2>&1`
 
-Report the result briefly. If /dev/uinput is not writable, tell the user the exact fix the setup output suggests (it needs sudo, so they must run it themselves with `! <command>`). If no controller is connected, remind them to plug it in via USB or pair it over Bluetooth (`bluetoothctl`), and that the daemon picks it up automatically.
+Summarize the setup output above for the user in a few short lines, then tell them how to use it based on what it found:
+
+- If `keyboard:` says /dev/uinput is writable: the controller already works in this session (and any terminal). Nothing else to do.
+- Otherwise (the common case): no sudo needed. They should quit and start Claude Code with `claude-xbox` instead of `claude` (all `claude` arguments work), or run Claude Code inside tmux. Mention the PATH note if the output printed one.
+- If no controller is visible: plug in via USB or pair over Bluetooth (`bluetoothctl`); the daemon picks it up automatically.
+- If python3 is missing, say so (the hooks will silently do nothing until it's installed).
+
+Keep it brief. Don't run any other commands.

@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Run Claude Code with the Xbox controller wired in. Arguments are passed to claude.
+exec "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/xboxctl" run "$@"
