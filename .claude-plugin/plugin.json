@@ -1,0 +1,7 @@
+{
+  "name": "xbox",
+  "version": "0.1.0",
+  "description": "Control Claude Code with an Xbox controller (USB or Bluetooth) on Linux. Buttons become keystrokes; the controller rumbles when Claude finishes or needs you.",
+  "author": { "name": "mallya" },
+  "keywords": ["xbox", "gamepad", "controller", "accessibility", "linux"]
+}

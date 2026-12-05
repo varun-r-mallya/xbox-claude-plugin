@@ -1,0 +1,11 @@
+{
+  "name": "xbox-claude",
+  "owner": { "name": "mallya" },
+  "plugins": [
+    {
+      "name": "xbox",
+      "source": "./",
+      "description": "Control Claude Code with an Xbox controller (USB or Bluetooth) on Linux."
+    }
+  ]
+}
